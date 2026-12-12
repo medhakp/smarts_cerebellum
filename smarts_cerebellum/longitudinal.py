@@ -86,7 +86,20 @@ def onesample_ttests(df, value = 'asymmetry_index'):
     return pd.DataFrame(rows)
 
 
-def week_interaction_lme(df, outcome, predictor, group = 'subj_id', alternative = 'two-sided'):
+def add_baseline(df, outcome, keys = 'subj_id', week = 0):
+    """Add each subject's `outcome` at `week` as column `{outcome}_W{week}`, and drop the rows of that week.
+
+    `keys` (a column or list of columns) identifies whose baseline it is, e.g. ['subj_id', 'measure'] for stacked
+    outcomes. Subjects without a value at `week` are dropped.
+    """
+    keys = [keys] if isinstance(keys, str) else list(keys)
+    base = df.loc[df['Week'] == week, keys + [outcome]].rename(columns = {outcome: f'{outcome}_W{week}'})
+    if base.duplicated(keys).any():
+        raise ValueError(f'more than one {outcome} value at Week {week} for some of {keys}')
+    return df[df['Week'] != week].merge(base, on = keys)
+
+
+def week_interaction_lme(df, outcome, predictor, group = 'subj_id', alternative = 'two-sided', baseline = False):
     """Does a per-subject `predictor` relate to `outcome` differently across weeks?
 
     full:    outcome ~ 0 + C(Week) + C(Week):predictor   (one predictor beta per week)
@@ -95,20 +108,27 @@ def week_interaction_lme(df, outcome, predictor, group = 'subj_id', alternative 
     test of the hypothesis; per-week betas and their contrasts vs the first week come from the REML fit.
     Per-week beta p-values are Wald z-tests; `alternative` ('two-sided', 'less', 'greater') sets their tail
     (H1: beta < 0 for 'less'). The contrasts vs the first week and the LRT stay two-sided.
+    baseline = True adjusts for the outcome at Week 0 (`add_baseline`): Week 0 rows become the covariate
+    `{outcome}_W0` and leave the outcome, both models gain C(Week):{outcome}_W0 (one baseline slope per week),
+    and the contrasts are against the first remaining week (column `diff_vs_W{first week}`).
     Returns (lrt dict, per-week beta DataFrame).
     """
     import numpy as np
     import statsmodels.formula.api as smf
 
     df = df[[group, 'Week', outcome, predictor]].dropna()
-    f_full = f'{outcome} ~ 0 + C(Week) + C(Week):{predictor}'
-    f_red = f'{outcome} ~ C(Week) + {predictor}'
+    base = ''
+    if baseline:
+        df = add_baseline(df, outcome, group)
+        base = f' + C(Week):{outcome}_W0'
+    f_full = f'{outcome} ~ 0 + C(Week){base} + C(Week):{predictor}'
+    f_red = f'{outcome} ~ C(Week){base} + {predictor}'
     full_ml = smf.mixedlm(f_full, df, groups = group).fit(reml = False)
     red_ml = smf.mixedlm(f_red, df, groups = group).fit(reml = False)
     chi2 = 2 * (full_ml.llf - red_ml.llf)
     lrt_df = len(full_ml.fe_params) - len(red_ml.fe_params)
     full = smf.mixedlm(f_full, df, groups = group).fit(reml = True)
-    lrt = {'outcome': outcome, 'predictor': predictor, 'chi2': chi2, 'df': lrt_df, 'p': stats.chi2.sf(chi2, lrt_df),
+    lrt = {'outcome': outcome, 'predictor': predictor, 'baseline': baseline, 'chi2': chi2, 'df': lrt_df, 'p': stats.chi2.sf(chi2, lrt_df),
            'n_subj': df[group].nunique(), 'n_obs': len(df), 'converged': full.converged and full_ml.converged and red_ml.converged}
 
     fe = full.fe_params
@@ -124,7 +144,7 @@ def week_interaction_lme(df, outcome, predictor, group = 'subj_id', alternative 
         if w != weeks[0]:
             d = b - fe[w0]
             d_se = np.sqrt(cov.loc[name(w), name(w)] + cov.loc[w0, w0] - 2 * cov.loc[name(w), w0])
-            row.update({'diff_vs_W0': d, 'diff_se': d_se, 'diff_p': 2 * stats.norm.sf(abs(d / d_se))})
+            row.update({f'diff_vs_W{weeks[0]}': d, 'diff_se': d_se, 'diff_p': 2 * stats.norm.sf(abs(d / d_se))})
         rows.append(row)
     return lrt, pd.DataFrame(rows)
 
@@ -138,7 +158,7 @@ def plot_week_betas(ax, beta_df, colour, label = None, dx = 0):
     ax.set_xlabel('Week')
 
 
-def measure_comparison_lme(df, measures, predictor, group = 'subj_id'):
+def measure_comparison_lme(df, measures, predictor, group = 'subj_id', baseline = False):
     """Do two outcomes relate to a per-subject `predictor` with different betas?
 
     The outcomes (columns `measures`, same units) are stacked into one `score` column, labelled by `measure`.
@@ -150,7 +170,11 @@ def measure_comparison_lme(df, measures, predictor, group = 'subj_id'):
     LRTs (ML fits):
       'week'    per-week vs constant: do the betas change across weeks?
       'measure' constant vs shared:   do the (time-constant) betas differ between measures?
-    Betas come from REML fits; the constant fit also gives the difference between the two betas (Wald z, two-sided).
+    Betas come from REML fits. Both the per-week and the constant fit also give the difference between the two
+    measures' betas (rows labelled 'a - b'; Wald z, two-sided).
+    baseline = True adjusts each measure for its own value at Week 0 (`add_baseline`): Week 0 rows become the
+    covariate `score_W0` and leave the outcome, and all three models gain C(cell):score_W0 (one baseline slope per
+    measure and week).
     Returns (lrt DataFrame, per-week beta DataFrame, constant beta DataFrame).
     """
     import numpy as np
@@ -159,10 +183,14 @@ def measure_comparison_lme(df, measures, predictor, group = 'subj_id'):
     a, b = measures
     long = (df.melt(id_vars = [group, 'Week', predictor], value_vars = list(measures), var_name = 'measure', value_name = 'score')
               .dropna())
+    base = ''
+    if baseline:
+        long = add_baseline(long, 'score', [group, 'measure'])
+        base = ' + C(cell):score_W0'
     long['cell'] = long['measure'] + '_' + long['Week'].astype(str)
 
     def fit(rhs, reml):
-        return smf.mixedlm(f'score ~ 0 + C(cell) + {rhs}', long, groups = group, re_formula = '~0 + C(measure)').fit(reml = reml)
+        return smf.mixedlm(f'score ~ 0 + C(cell){base} + {rhs}', long, groups = group, re_formula = '~0 + C(measure)').fit(reml = reml)
 
     ml = {k: fit(rhs, False) for k, rhs in [('per-week', f'C(cell):{predictor}'), ('constant', f'C(measure):{predictor}'), ('shared', predictor)]}
     rows = []
@@ -172,18 +200,23 @@ def measure_comparison_lme(df, measures, predictor, group = 'subj_id'):
         rows.append({'test': test, 'full': f, 'reduced': r, 'chi2': chi2, 'df': lrt_df, 'p': stats.chi2.sf(chi2, lrt_df),
                      'converged': ml[f].converged and ml[r].converged})
     lrt = pd.DataFrame(rows)
-    lrt.attrs.update({'n_subj': long[group].nunique(), 'n_obs': long[[group, 'Week']].drop_duplicates().shape[0]})
+    lrt.attrs.update({'baseline': baseline, 'n_subj': long[group].nunique(), 'n_obs': long[[group, 'Week']].drop_duplicates().shape[0]})
 
     wald = lambda est, se: 2 * stats.norm.sf(abs(est / se))
 
     full = fit(f'C(cell):{predictor}', True)
     fe, cov = full.fe_params, full.cov_params()
+    weeks = sorted(long['Week'].unique())
     week_rows = []
     for m in measures:
-        for w in sorted(long['Week'].unique()):
+        for w in weeks:
             n = f'C(cell)[{m}_{w}]:{predictor}'
             se = np.sqrt(cov.loc[n, n])
             week_rows.append({'measure': m, 'Week': w, 'beta': fe[n], 'se': se, 'p': wald(fe[n], se)})
+    for w in weeks:  # per-week difference between the two measures' betas
+        na, nb = (f'C(cell)[{m}_{w}]:{predictor}' for m in measures)
+        d, d_se = fe[na] - fe[nb], np.sqrt(cov.loc[na, na] + cov.loc[nb, nb] - 2 * cov.loc[na, nb])
+        week_rows.append({'measure': f'{a} - {b}', 'Week': w, 'beta': d, 'se': d_se, 'p': wald(d, d_se)})
 
     const = fit(f'C(measure):{predictor}', True)
     fe, cov = const.fe_params, const.cov_params()
