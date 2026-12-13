@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 import nibabel as nib
+import statsmodels.formula.api as smf
+from scipy import stats
 import nitools as nt
 import SUITPy
 import smarts_cerebellum.globals as gl
@@ -210,3 +212,60 @@ def preprocess_tract_df(df, tract = 'CST'):
     tract_df = pd.concat([patients_lr, controls_bilat], ignore_index=True)
 
     return r_patients, l_patients, b_controls, tract_df
+
+
+def lme_lrt(f_full, f_reduced, df, group = 'subj_id'):
+    """
+    @Authors: Marco,
+
+    Likelihood-ratio test of two nested linear mixed models with a random intercept per `group`.
+    Both are fitted by ML (reml = False): REML likelihoods are not comparable when the fixed effects differ.
+
+    Args:
+        f_full (str): formula of the full model, e.g. 'indiv_norm ~ C(Week)'
+        f_reduced (str): formula of the reduced model, nested in the full one, e.g. 'indiv_norm ~ 1'
+        df (pd.DataFrame): data, long format, one row per observation
+        group (str): column identifying the subject (random intercept)
+
+    Returns:
+        chi2 (float): 2 * (log-likelihood full - log-likelihood reduced)
+        dof (int): difference in number of fixed effects
+        p (float): p-value, chi2 distribution with dof degrees of freedom
+    """
+    ml = [smf.mixedlm(f, df, groups = group).fit(reml = False) for f in (f_full, f_reduced)]
+    chi2 = 2 * (ml[0].llf - ml[1].llf)
+    dof = len(ml[0].fe_params) - len(ml[1].fe_params)
+    return chi2, dof, stats.chi2.sf(chi2, dof)
+
+
+def week_contrasts(fit, reference = 'first', term = 'C(Week)'):
+    """
+    @Authors: Marco,
+
+    Differences between weekly means of a mixed model with one mean per week (cell-means coding,
+    e.g. 'indiv_norm ~ 0 + C(Week)'), with Wald z-tests and Holm-corrected p-values.
+
+    Args:
+        fit (MixedLMResults): fitted model whose fixed effects include '{term}[w]' for every week
+        reference (str): 'first' = every week vs the first week (e.g. vs Week 0);
+                         'previous' = every week vs the week before it
+        term (str): name of the week factor in the formula
+
+    Returns:
+        out (pd.DataFrame): one row per contrast: estimate (later - earlier), se, z, p, p_holm
+    """
+    from statsmodels.stats.multitest import multipletests
+
+    names = [n for n in fit.fe_params.index if n.startswith(f'{term}[')]
+    pairs = [(names[i], names[0] if reference == 'first' else names[i - 1]) for i in range(1, len(names))]
+    rows = []
+    for later, earlier in pairs:
+        L = np.zeros(len(fit.fe_params))
+        L[fit.fe_params.index.get_loc(later)], L[fit.fe_params.index.get_loc(earlier)] = 1, -1
+        t = fit.t_test(L[None, :])
+        label = lambda n: 'Week ' + n[len(term) + 1:-1]
+        rows.append({'contrast': f'{label(later)} - {label(earlier)}', 'estimate': float(np.squeeze(t.effect)),
+                     'se': float(np.squeeze(t.sd)), 'z': float(np.squeeze(t.tvalue)), 'p': float(np.squeeze(t.pvalue))})
+    out = pd.DataFrame(rows)
+    out['p_holm'] = multipletests(out['p'], method = 'holm')[1]
+    return out

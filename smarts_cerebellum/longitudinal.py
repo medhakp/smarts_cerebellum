@@ -11,12 +11,6 @@ AI_COLOUR = 'orchid'
 SUFFIX_TO_SIDE = {'L': 'contralesional', 'R': 'ipsilesional'}
 
 
-def load_obs(path):
-    """Observed values, patients only."""
-    obs = pd.read_csv(path, sep = '\t')
-    return obs[obs.isPatient == 1].reset_index(drop = True)
-
-
 def load_lme(path):
     """LME estimates, one row per region and week (the LME output repeats each row per subject)."""
     lme = pd.read_csv(path, sep = '\t')
@@ -153,7 +147,7 @@ def plot_week_betas(ax, beta_df, colour, label = None, dx = 0):
     """Per-week predictor betas ± SE from week_interaction_lme."""
     ax.errorbar(beta_df['Week'] + dx, beta_df['beta'], yerr = beta_df['se'], fmt = '-o', linewidth = 2,
                 color = colour, alpha = .7, label = label)
-    ax.axhline(y = 0, linestyle = '--', color = 'k', linewidth = 1)
+    ax.axhline(y = 0, linestyle = '--', color = 'k', linewidth = .8)
     ax.set_xticks(gl.weeks)
     ax.set_xlabel('Week')
 
