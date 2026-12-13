@@ -4,6 +4,7 @@ Lesions are flipped to the right hemisphere, so region suffix L = contralesional
 """
 import pandas as pd
 from scipy import stats
+import statsmodels.formula.api as smf
 import smarts_cerebellum.globals as gl
 
 SIDE_COLOURS = {'contralesional': 'red', 'ipsilesional': 'blue'}
@@ -24,6 +25,16 @@ def asymmetry_index(obs, value = 'mean'):
     wide = obs.pivot(index = ['subj_id', 'Week'], columns = 'side', values = value)
     ai = (wide['contralesional'] - wide['ipsilesional']) / (wide['contralesional'] + wide['ipsilesional'])
     return ai.rename('asymmetry_index').dropna().reset_index()
+
+
+def fit_ai_lme(obs_ai, value = 'asymmetry_index'):
+    """LME on the asymmetry index, same model as roi_lme.fit_lme: y ~ 0 + Week (categorical), random intercept per subject."""
+    df = obs_ai[['subj_id', 'Week', value]].rename(columns = {value: 'y'}).dropna()
+    df = df[~df.subj_id.isin(gl.bad)].assign(Week = lambda d: d['Week'].astype(str))
+    fit = smf.mixedlm('y ~ 0 + Week', data = df, groups = 'subj_id').fit(maxiter = 400)
+    fe = fit.fe_params
+    out = pd.DataFrame({'Week': [int(k[len('Week['):-1]) for k in fe.index], 'beta': fe.to_numpy(), 'se': fit.bse_fe.to_numpy()})
+    return out.sort_values('Week').reset_index(drop = True)
 
 
 def plot_by_side(ax, lme, obs, value = 'mean'):
