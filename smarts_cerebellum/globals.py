@@ -1,4 +1,9 @@
+import os
+
 baseDir = '/cifs/diedrichsen/data/smarts_cerebellum/'
+
+# figures/ at the repo root, whatever the notebook's working directory
+figDir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'figures')
 
 # jupyter kernels don't source .bashrc, so wb_command is often not on the PATH
 wbDir = '/srv/software/connectome_workbench/2.0.1/bin_linux64'
