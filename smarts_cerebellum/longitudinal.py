@@ -31,8 +31,8 @@ def plot_by_side(ax, lme, obs, value = 'mean'):
     for side, colour in SIDE_COLOURS.items():
         est = lme[lme.side == side]
         mean = obs[obs.side == side].groupby('Week')[value].mean()
-        ax.errorbar(est['Week'], est['beta'], yerr = est['se'], fmt = '-o', linewidth = 2, color = colour, alpha = .7, label = side)
-        ax.plot(mean.index, mean.values, linestyle = '--', linewidth = 2, color = colour, alpha = .7)
+        ax.errorbar(est['Week'], est['beta'], yerr = est['se'], fmt = '-o', linewidth = 2, color = colour, label = side)
+        ax.plot(mean.index, mean.values, linestyle = '--', linewidth = 2, color = colour)
     ax.set_xticks(gl.weeks)
     ax.set_xlabel('Week')
 
@@ -41,10 +41,10 @@ def plot_asymmetry(ax, obs_ai, lme_ai = None):
     """Asymmetry index: LME estimates (solid, ± SE) and observed means (dashed), or observed mean ± SEM without an LME."""
     mean = obs_ai.groupby('Week')['asymmetry_index'].agg(['mean', 'sem'])
     if lme_ai is None:
-        ax.errorbar(mean.index, mean['mean'], yerr = mean['sem'], fmt = '-o', linewidth = 2, color = AI_COLOUR, alpha = .7, label = 'observed (± SEM)')
+        ax.errorbar(mean.index, mean['mean'], yerr = mean['sem'], fmt = '-o', linewidth = 2, color = AI_COLOUR, label = 'observed (± SEM)')
     else:
-        ax.errorbar(lme_ai['Week'], lme_ai['beta'], yerr = lme_ai['se'], fmt = '-o', linewidth = 2, color = AI_COLOUR, alpha = .7, label = 'estimated')
-        ax.plot(mean.index, mean['mean'], linestyle = '--', linewidth = 2, color = AI_COLOUR, alpha = .7, label = 'observed')
+        ax.errorbar(lme_ai['Week'], lme_ai['beta'], yerr = lme_ai['se'], fmt = '-o', linewidth = 2, color = AI_COLOUR, label = 'estimated')
+        ax.plot(mean.index, mean['mean'], linestyle = '--', linewidth = 2, color = AI_COLOUR, label = 'observed')
     ax.axhline(y = 0, linestyle = '--', color = 'k', linewidth = 1)
     ax.set_xticks(gl.weeks)
     ax.set_xlabel('Week')
@@ -146,7 +146,7 @@ def week_interaction_lme(df, outcome, predictor, group = 'subj_id', alternative 
 def plot_week_betas(ax, beta_df, colour, label = None, dx = 0):
     """Per-week predictor betas ± SE from week_interaction_lme."""
     ax.errorbar(beta_df['Week'] + dx, beta_df['beta'], yerr = beta_df['se'], fmt = '-o', linewidth = 2,
-                color = colour, alpha = .7, label = label)
+                color = colour, label = label)
     ax.axhline(y = 0, linestyle = '--', color = 'k', linewidth = .8)
     ax.set_xticks(gl.weeks)
     ax.set_xlabel('Week')
